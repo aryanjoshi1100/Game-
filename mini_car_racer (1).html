@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mini Car Racer</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    background: linear-gradient(#172554, #0f172a); color: white;
+    font-family: system-ui, Arial, sans-serif;
+  }
+  .wrap { width: min(94vw, 420px); text-align: center; padding: 16px 0; }
+  h1 { margin: 0 0 8px; font-size: 1.8rem; }
+  .hud { display: flex; justify-content: space-between; margin: 10px 4px; font-weight: 700; }
+  #game {
+    position: relative; width: 100%; height: min(68vh, 620px); min-height: 420px;
+    overflow: hidden; border: 4px solid #cbd5e1; border-radius: 14px;
+    background: #343b45;
+  }
+  .side { position: absolute; top: 0; bottom: 0; width: 12%; background: #27834a; }
+  .side.left { left: 0; } .side.right { right: 0; }
+  .road { position: absolute; left: 12%; width: 76%; top: 0; bottom: 0; background: #454b55; }
+  .line { position: absolute; top: -100%; bottom: -100%; width: 5px;
+    background: repeating-linear-gradient(to bottom, #f8fafc 0 36px, transparent 36px 72px);
+    animation: roadmove .55s linear infinite; }
+  .line.one { left: 33.3%; } .line.two { left: 66.6%; }
+  @keyframes roadmove { to { transform: translateY(72px); } }
+  .car {
+    position: absolute; width: 44px; height: 76px; border-radius: 12px 12px 8px 8px;
+    border: 3px solid #e2e8f0; box-shadow: inset 0 -12px #0002, 0 5px 8px #0007;
+  }
+  .car::before { content:""; position:absolute; left:8px; right:8px; top:13px; height:19px;
+    background:#bae6fd; border-radius:5px 5px 2px 2px; border:2px solid #334155; }
+  .car::after { content:""; position:absolute; left:5px; right:5px; bottom:7px; height:7px;
+    background:#fef08a; border-radius:3px; }
+  #player { background: #dc2626; bottom: 18px; left: calc(50% - 22px); }
+  .enemy { background: #2563eb; top: -90px; }
+  .overlay {
+    position:absolute; inset:0; display:flex; flex-direction:column; align-items:center;
+    justify-content:center; gap:12px; background:#0f172acc; padding:24px;
+  }
+  .overlay p { margin:0; line-height:1.45; }
+  button {
+    border:0; border-radius:10px; padding:12px 20px; font-size:1rem;
+    font-weight:800; color:#0f172a; background:#facc15; cursor:pointer;
+  }
+  .controls { display:flex; justify-content:center; gap:18px; margin-top:12px; }
+  .controls button { width:100px; background:#e2e8f0; touch-action:manipulation; }
+  .hint { color:#cbd5e1; font-size:.88rem; margin:9px 0 0; }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <h1>🏁 Mini Car Racer</h1>
+  <div class="hud"><span>Score: <span id="score">0</span></span><span>Best: <span id="best">0</span></span></div>
+  <section id="game" aria-label="Car racing game">
+    <div class="side left"></div><div class="side right"></div><div class="road"></div>
+    <div class="line one"></div><div class="line two"></div>
+    <div id="player" class="car"></div>
+    <div id="overlay" class="overlay">
+      <h2>Ready to race?</h2>
+      <p>Use ← → or A / D to steer. Avoid the blue cars and beat your best score!</p>
+      <button id="start">Start Game</button>
+    </div>
+  </section>
+  <div class="controls">
+    <button id="left" aria-label="Move left">◀ Left</button>
+    <button id="right" aria-label="Move right">Right ▶</button>
+  </div>
+  <p class="hint">You can also use the arrow keys on your keyboard.</p>
+</main>
+<script>
+(() => {
+  const game = document.getElementById('game');
+  const player = document.getElementById('player');
+  const overlay = document.getElementById('overlay');
+  const scoreEl = document.getElementById('score');
+  const bestEl = document.getElementById('best');
+  let x = 0, score = 0, best = 0, enemies = [], running = false;
+  let last = 0, spawnTimer = 0, animation = 0, speed = 230;
+  const lanes = [0, 1, 2];
+  const laneX = lane => game.clientWidth * (.12 + .76 * (lane + .5) / 3) - 22;
+  const playerY = () => game.clientHeight - 94;
+  function setPlayer() { player.style.left = x + 'px'; }
+  function reset() {
+    enemies.forEach(e => e.el.remove()); enemies = [];
+    score = 0; speed = 230; spawnTimer = 0;
+    scoreEl.textContent = '0';
+    x = laneX(1); setPlayer();
+  }
+  function endGame() {
+    running = false; cancelAnimationFrame(animation);
+    best = Math.max(best, score); bestEl.textContent = best;
+    overlay.innerHTML = `<h2>Game Over!</h2><p>Your score: <b>${score}</b></p><button id="again">Play Again</button>`;
+    overlay.style.display = 'flex';
+    document.getElementById('again').addEventListener('click', start);
+  }
+  function move(dir) {
+    if (!running) return;
+    const current = [0,1,2].reduce((a,b) => Math.abs(laneX(b)-x) < Math.abs(laneX(a)-x) ? b : a, 0);
+    const next = Math.max(0, Math.min(2, current + dir));
+    x = laneX(next); setPlayer();
+  }
+  function spawn() {
+    const el = document.createElement('div'); el.className = 'car enemy';
+    const lane = Math.floor(Math.random()*3);
+    el.style.left = laneX(lane) + 'px'; game.appendChild(el);
+    enemies.push({el, y: -90, lane});
+  }
+  function tick(time) {
+    if (!running) return;
+    const dt = Math.min((time-last)/1000 || 0, .04); last = time;
+    score += Math.floor(dt * 10); scoreEl.textContent = score;
+    speed = Math.min(440, 230 + score * 1.1);
+    spawnTimer += dt;
+    if (spawnTimer > Math.max(.55, 1.15 - score/250)) { spawn(); spawnTimer = 0; }
+    const py = playerY();
+    for (let i=enemies.length-1; i>=0; i--) {
+      const e = enemies[i]; e.y += speed*dt; e.el.style.top = e.y+'px';
+      const sameLane = Math.abs(parseFloat(e.el.style.left)-x) < 25;
+      if (sameLane && e.y + 68 > py + 8 && e.y < py + 68) { endGame(); return; }
+      if (e.y > game.clientHeight) { e.el.remove(); enemies.splice(i,1); }
+    }
+    animation = requestAnimationFrame(tick);
+  }
+  function start() {
+    overlay.style.display = 'none'; reset(); running = true;
+    last = performance.now(); animation = requestAnimationFrame(tick);
+  }
+  document.getElementById('start').addEventListener('click', start);
+  document.getElementById('left').addEventListener('pointerdown', () => move(-1));
+  document.getElementById('right').addEventListener('pointerdown', () => move(1));
+  document.addEventListener('keydown', e => {
+    if (['ArrowLeft','a','A'].includes(e.key)) { e.preventDefault(); move(-1); }
+    if (['ArrowRight','d','D'].includes(e.key)) { e.preventDefault(); move(1); }
+    if (!running && e.key === 'Enter') start();
+  });
+  window.addEventListener('resize', () => { if (!running) { x = laneX(1); setPlayer(); } });
+  x = laneX(1); setPlayer();
+})();
+</script>
+</body>
+</html>
